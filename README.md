@@ -31,6 +31,14 @@ A rate-limit answer (HTTP 429, RATE_LIMITED, or "rate limit exceeded") pauses ev
 minutes or until the reset time given; a save made then is kept on the page and sent after, never
 taken back. Don't shorten these timings.
 
+Background problems (CN-120): no pop-up, banner or toast ever tells staff about something in the
+background (GitHub's hourly limit, the save relay or its key, a read that failed on its own, missing
+starting data). Each goes on System Health as a Problem or Warning with what's wrong, since when and
+what fixes it, and clears once it works again. There's no System Health page yet, so it's one quiet line
+under each page that only Jonna sees (never a count in the left menu); when the page can't open, she
+also sees the cause on the opening card. A message about a person's own save stays, calmly worded,
+and never names GitHub, the relay, a key, a flow, a job or a repository.
+
 ## Checks
 `npm install`, `npx playwright install chromium`, then `npm test` opens the page in a headless
 browser against a pretend sign-in and a pretend save relay (`tests/harness.js`) with made-up sample

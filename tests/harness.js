@@ -8,7 +8,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const NOW = '2026-11-25T14:00:00';
 
-const SESSION = `window.ResourcesSession={current:()=>({email:'tester@example.org',name:'Test Person'}),
+const SESSION = who => `window.ResourcesSession={current:()=>(${JSON.stringify(who || { email: 'tester@example.org', name: 'Test Person' })}),
   token:()=>'t',canEdit:()=>true,role:()=>'admin',requireAccess:()=>Promise.resolve(),signIn:()=>Promise.resolve(),
   onChange:()=>{},require:()=>Promise.resolve(),ready:Promise.resolve()};`;
 
@@ -23,12 +23,13 @@ async function open(opts = {}) {
   const store = opts.store || {};
   /* relay.limit = n answers the next n relay calls with GitHub's rate limit (HTTP 429, CN-117);
      relay.calls lists every call the page made, as "GET tasks" / "PUT tasks" */
-  const relay = { limit: 0, calls: [] };
+  /* relay.fail = { n, status, body } answers the next n relay calls with that error (CN-120) */
+  const relay = { limit: 0, calls: [], fail: null };
   if (!store.reference) store.reference = { docs: { 'reference/main': JSON.parse(fs.readFileSync(path.join(__dirname, 'sample-reference.json'), 'utf8')) } };
   await page.route('**/*', async r => {
     const u = r.request().url();
     if (u.startsWith('http://hq.test/iif-hq/')) return r.fulfill({ body: fs.readFileSync(file), contentType: 'text/html' });
-    if (u.includes('/assets/session.js')) return r.fulfill({ contentType: 'application/javascript', body: SESSION });
+    if (u.includes('/assets/session.js')) return r.fulfill({ contentType: 'application/javascript', body: SESSION(opts.who) });
     if (u.includes('/assets/back.js')) return r.fulfill({ contentType: 'application/javascript', body: await backJs() });
     if (u.includes('lambda-url')) {
       /* like the real relay: each file has a version, and a save from an older version is refused (409) */
@@ -37,6 +38,10 @@ async function open(opts = {}) {
       if (relay.limit > 0) {
         relay.limit--;
         return r.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }) });
+      }
+      if (relay.fail && relay.fail.n > 0) {
+        relay.fail.n--;
+        return r.fulfill({ status: relay.fail.status, contentType: 'application/json', body: JSON.stringify(relay.fail.body) });
       }
       if (r.request().method() === 'GET')
         return r.fulfill({ contentType: 'application/json', body: JSON.stringify(store[name] ? { data: store[name], sha: shas[name] || 's0' } : { data: null }) });

@@ -151,6 +151,7 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     expect(mid.pending, 'the change was dropped from the page');
     expect(mid.until > 4 * 60000 && mid.until <= 5 * 60000, 'reads and saves should pause about 5 minutes: ' + mid.until + 'ms');
     expect(/will save shortly/.test(mid.toast), 'no quiet "will save shortly" line: ' + JSON.stringify(mid.toast));
+    expect(!/GitHub|relay|repositor|\bkey\b|flow|job|feed/i.test(mid.toast), 'the save line names a background system (CN-120): ' + JSON.stringify(mid.toast));
     expect(!s.store.tasks || !s.store.tasks.docs['tasks/cn117-check'], 'the change reached the relay during the pause');
     const during = s.relay.calls.length;
     await s.page.clock.runFor(4 * 60000);
@@ -186,6 +187,74 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     expect(back.length > 0, 'no catch-up read when the tab showed again');
     expect(back.length === new Set(back).size, 'each file should be read once on catch-up: ' + back.join(', '));
     noErrors(s.errs); await s.close();
+  });
+
+  /* 7. Background problems go on System Health, never in a pop-up (CN-120, Nov 30, 2026) */
+  const JONNA = { email: 'jonna@example.org', name: 'Jonna Critchley' };
+  const savestate = s => s.page.evaluate(() => { const t = document.getElementById('hq-savestate'); return t && !t.hidden ? t.textContent : ''; });
+  const techy = /GitHub|relay|repositor|\bkey\b|flow|job|feed|iif-hq-data|HTTP|\b[45]\d\d\b/i;
+  await check('Background: a failed background read shows no pop-up and goes on System Health', async () => {
+    const s = await open(opts({ who: JONNA }));
+    s.relay.fail = { n: 50, status: 502, body: { error: 'TOKEN', message: 'Bad credentials' } };
+    await s.page.evaluate(() => window.__hqRelay.poll()); await s.page.waitForTimeout(1500);
+    s.relay.fail = null;
+    expect(!(await savestate(s)), 'a background read put up a pop-up: ' + await savestate(s));
+    const toast = await s.page.evaluate(() => document.getElementById('toast').className);
+    expect(!/\bon\b/.test(toast), 'the page toast showed for a background read');
+    const H = await s.page.evaluate(() => window.__hqRelay.health.list());
+    const w = H.find(x => x.key.startsWith('read:'));
+    expect(w && w.level === 'Warning' && w.since && /iif-hq-data/.test(w.what) && w.fix, 'no System Health warning with what, since and fix: ' + JSON.stringify(H));
+    const line = await s.page.evaluate(() => { const e = document.getElementById('healthline'); return e.hidden ? '' : e.textContent; });
+    expect(/System Health: .*warning/.test(line) && /only you see this/.test(line), 'Jonna\'s System Health line is missing: ' + JSON.stringify(line));
+    const navHealth = await s.page.evaluate(() => /health/i.test(document.querySelector('.hq nav').textContent));
+    expect(!navHealth, 'System Health shows in the left menu');
+    await s.page.evaluate(() => window.__hqRelay.poll()); await s.page.waitForTimeout(1200);
+    const after = await s.page.evaluate(() => window.__hqRelay.health.list().filter(x => x.key.startsWith('read:')).length);
+    expect(after === 0, 'the warning did not clear once reads worked again');
+    noErrors(s.errs); await s.close();
+  });
+
+  await check('Background: staff never see System Health; a refused save is worded calmly', async () => {
+    const s = await open(opts());
+    const hidden = await s.page.evaluate(() => document.getElementById('healthline').hidden);
+    expect(hidden, 'staff can see the System Health line');
+    s.relay.fail = { n: 5, status: 502, body: { error: 'GITHUB', status: 404, message: 'Not Found' } };
+    await s.page.evaluate(() => window.claude.use('db').then(db => {
+      window.__r = 'waiting';
+      db.doc('tasks/cn120-check').set({ title: 'Background check', status: 'Not Started' }).then(() => { window.__r = 'saved'; }, () => { window.__r = 'taken back'; });
+    }));
+    await s.page.waitForTimeout(2500);
+    const msg = await savestate(s);
+    expect(await s.page.evaluate(() => window.__r) === 'taken back', 'the refused save was not taken back');
+    expect(msg && /taken back/.test(msg), 'no line telling the person their change was taken back: ' + JSON.stringify(msg));
+    expect(!techy.test(msg), 'the line names a background system (CN-120): ' + JSON.stringify(msg));
+    const H = await s.page.evaluate(() => window.__hqRelay.health.list());
+    const p = H.find(x => x.key === 'save');
+    expect(p && p.level === 'Problem' && /iif-hq-data/.test(p.what + p.fix), 'the cause is not on System Health as a Problem: ' + JSON.stringify(H));
+    const hiddenStill = await s.page.evaluate(() => document.getElementById('healthline').hidden);
+    expect(hiddenStill, 'staff can see the System Health line after a problem');
+    s.relay.fail = { n: 1, status: 502, body: { error: 'RELAY_BUSY', message: 'upstream timeout' } };
+    await s.page.evaluate(() => { const t = document.getElementById('hq-savestate'); window.__lines = [];
+      new MutationObserver(() => window.__lines.push({ text: t.textContent, bg: t.style.background })).observe(t, { childList: true, characterData: true, subtree: true }); });
+    await s.page.evaluate(() => window.claude.use('db').then(db => { db.doc('tasks/cn120-two').set({ title: 'Retry check', status: 'Not Started' }); }));
+    await s.page.waitForTimeout(1200);
+    const lines = await s.page.evaluate(() => window.__lines);
+    const first = lines[0] || {}, retry = first.text || '';
+    expect(/will save shortly/.test(retry) && !techy.test(retry), 'the retry line is not calm: ' + JSON.stringify(retry));
+    expect(!/b3372c|179, 55, 44/i.test(first.bg || ''), 'a retry that loses nothing should not be red: ' + first.bg);
+    noErrors(s.errs); await s.close();
+  });
+
+  await check('Background: the opening card stays calm for staff, with the cause only for Jonna', async () => {
+    for (const [who, wantCause] of [[null, false], [JONNA, true]]) {
+      const s = await open(opts({ who, store: { reference: { docs: {} } } }));
+      const card = await s.page.evaluate(() => { const g = document.getElementById('hq-gate'); return g && !g.hidden ? g.textContent : ''; });
+      expect(card, 'the opening card did not show for missing starting data');
+      const staffPart = card.replace(/System Health \(only you see this\).*$/, '');
+      expect(!techy.test(staffPart) && !/reference\.json/.test(staffPart), 'the opening card names a background system: ' + JSON.stringify(card));
+      expect(/System Health/.test(card) === wantCause, (who ? 'Jonna should' : 'staff should not') + ' see the cause: ' + JSON.stringify(card));
+      noErrors(s.errs); await s.close();
+    }
   });
 
   await browser.close();

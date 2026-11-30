@@ -85,6 +85,14 @@
    that meets it is kept on the page (never taken back) and sent when the pause
    ends, with a quiet line saying it will save shortly.
 
+   Background problems (CN-120, Nov 30, 2026): nothing on the screens people work
+   in reports a problem in the background (GitHub's hourly limit, the save relay or
+   its key, a read that failed on its own). Those are written to System Health
+   (health below: Problem or Warning, what's wrong, since when, what fixes it), which
+   until there is a System Health page is one quiet line under each page that only
+   Jonna sees. A message about a person's own save stays, calmly worded, and never
+   names GitHub, the relay, a key or a repository.
+
    Sign-in is the shared resources.mismo.org sign-in (/assets/session.js). Who
    may open it, and who may save, is set per person in People & Access.
    ========================================================================== */
@@ -133,6 +141,41 @@
 
   /* ---------- talking to the relay ---------- */
   var status = { offline: false, lastError: '', limitedUntil: 0 };
+
+  /* ---------- System Health (CN-120) ----------
+     Background problems go here, never in a pop-up. Kept in this browser (so "since"
+     survives a reload) and cleared once the thing works again. Only Jonna sees them. */
+  var HEALTH_KEY = 'iif.health', health = {}, healthL = [];
+  try { health = JSON.parse(localStorage.getItem(HEALTH_KEY) || '{}') || {}; } catch (x) { health = {}; }
+  function healthSaved() {
+    try { localStorage.setItem(HEALTH_KEY, JSON.stringify(health)); } catch (x) {}
+    healthL.forEach(function (fn) { try { fn(); } catch (x) {} });
+  }
+  function noteHealth(key, level, what, fix) {
+    var was = health[key];
+    health[key] = { level: level, what: what, fix: fix, since: (was && was.since) || now(), last: now() };
+    healthSaved();
+  }
+  function clearHealth(key) { if (health[key]) { delete health[key]; healthSaved(); } }
+  function isJonna() {
+    var s = RS() && RS().current && RS().current();
+    return !!s && /^\s*jonna\s+critchley\s*$/i.test(s.name || '');
+  }
+  var FIX = {
+    UNKNOWN_PROJECT: 'Add the iif-hq project to the save relay’s settings.',
+    TOKEN: 'Add the iif-hq-data repository to the save relay’s GitHub key.',
+    GITHUB: 'Check that the save relay’s GitHub key includes the iif-hq-data repository.',
+    CONFIG_UNAVAILABLE: 'Usually clears by itself; if it lasts, check the save relay.',
+    NO_REFERENCE: 'Put data/reference.json back in iif-hq-data.',
+    TOO_BIG: 'Archive old entries in that part of the plan, or split its file.',
+    RATE_LIMITED: 'Nothing to do: it resumes by itself. If it keeps happening, see which tools read most (CN-117).'
+  };
+  function fixFor(e) { return FIX[e && e.code] || 'Usually clears by itself; if it lasts, check the save relay and GitHub.'; }
+  function detail(e) {
+    var d = (e && (WHY[e.code] || e.message)) || 'unknown error';
+    if (e && e.code === 'GITHUB' && e.gh) d = 'GitHub answered ' + e.gh + (e.message ? ': ' + e.message : '');
+    return d;
+  }
   /* ---------- GitHub's hourly limit (CN-117) ----------
      A rate-limit answer stops every relay call from this page until limitedUntil:
      5 minutes, or the reset time the answer gives (never more than about an hour). */
@@ -163,12 +206,15 @@
     var t = until && until > now() ? Math.min(until, now() + LIMIT_MAX_MS) : now() + LIMIT_PAUSE_MS;
     if (t <= status.limitedUntil) return;
     status.limitedUntil = t;
+    noteHealth('limit', 'Warning', 'GitHub’s hourly limit for the save relay was reached; this page paused its reads and saves until ' +
+      new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.', FIX.RATE_LIMITED);
     clearTimeout(limitTimer);
     limitTimer = setTimeout(endLimit, t - now() + 1000 + Math.random() * 4000);
   }
   function endLimit() {
     limitTimer = null;
     if (limited()) { limitTimer = setTimeout(endLimit, status.limitedUntil - now() + 1000); return; }
+    clearHealth('limit');
     /* the kept saves go out first, then one catch-up read if the tab is showing */
     Object.keys(F).forEach(function (k) { var f = F[k]; if (f.pending.length && !f.waitingSignIn) schedule(f, 0); });
     if (document.visibilityState !== 'hidden') setTimeout(function () { poll(true); }, 2000);
@@ -593,7 +639,11 @@
       var gap = hot(k) ? (idle ? IDLE_POLL_MS : POLL_MS) : COOL_POLL_MS;
       if (!force && now() - (f.polledAt || f.loadedAt) < gap) return;
       f.polledAt = now();
-      load(f).catch(function () {});
+      /* a background read that fails is never shown to staff: it goes on System Health */
+      load(f).then(function () { clearHealth('read:' + k); }, function (e) {
+        if (isLimit(e) || (e && (e.code === 'OFFLINE' || e.code === 'SIGNED_OUT' || e.status === 401))) return;
+        noteHealth('read:' + k, 'Warning', 'Couldn’t re-read “' + k + '” from iif-hq-data in the background (' + detail(e) + '). People see the copy from their last read.', fixFor(e));
+      });
     });
   }
   setInterval(function () { poll(false); }, 5000);
@@ -653,8 +703,15 @@
     CONFIG_UNAVAILABLE: 'The save relay can’t read its settings right now.',
     NO_REFERENCE: 'The plan’s starting data is missing from iif-hq-data (data/reference.json).',
     OFFLINE: 'The IIF Planning HQ couldn’t reach the save relay. Check your connection.',
-    RATE_LIMITED: 'MISMO’s tools have used up GitHub’s hourly allowance. The IIF Planning HQ will open by itself in a few minutes.'
+    RATE_LIMITED: 'MISMO’s tools have used up GitHub’s hourly allowance.'
   };
+  /* what staff see on the opening card (CN-120): calm, and never names GitHub, the relay or a repository */
+  var CALM = {
+    NO_ACCESS: WHY.NO_ACCESS,
+    OFFLINE: 'The IIF Planning HQ couldn’t connect. Check your connection, then try again.',
+    RATE_LIMITED: 'The IIF Planning HQ is busy for a few minutes and will open by itself.'
+  };
+  function calm(e) { return CALM[e && e.code] || 'The IIF Planning HQ can’t open right now. Please try again in a little while.'; }
   /* The gate sits UNDER the shared sign-in box (session.js draws it at z-index 9500),
      so pressing Sign In shows that box on top rather than behind this card. */
   function gate(kind, e) {
@@ -684,9 +741,16 @@
     if (kind === 'blank') { gateEl.innerHTML = ''; return; }
     if (kind === 'loading') { h = 'Opening the IIF Planning HQ…'; p = 'Reading the latest from the private data store.'; }
     else if (kind === 'nosession') { h = 'The IIF Planning HQ Couldn’t Load'; p = 'The resources.mismo.org sign-in didn’t load. Check your connection, then reload the page.'; b = 'Reload'; fn = function () { location.reload(); }; }
-    else { h = 'The IIF Planning HQ Couldn’t Reach Its Data'; p = (e && (WHY[e.code] || e.message)) || 'Something went wrong reading the data.'; b = 'Try Again'; fn = function () { start(); }; }
+    else { h = 'The IIF Planning HQ Isn’t Open Yet'; p = calm(e); b = 'Try Again'; fn = function () { start(); }; }
     gateEl.innerHTML = '<div class="card"><div class="ey">IIF Planning HQ</div><h1></h1><p></p></div>';
     gateEl.querySelector('h1').textContent = h; gateEl.querySelector('p').textContent = p;
+    /* the cause is for Jonna only (System Health), never for staff */
+    if (kind === 'error' && isJonna() && e && e.code !== 'NO_ACCESS' && e.code !== 'OFFLINE') {
+      var sh = document.createElement('p'); sh.className = 'hq-gate-health';
+      sh.style.cssText = 'font-size:12.5px;color:var(--ink-3,#546f88)';
+      sh.textContent = 'System Health (only you see this): ' + detail(e) + ' Fix: ' + fixFor(e);
+      gateEl.querySelector('.card').appendChild(sh);
+    }
     if (b) { var btn = document.createElement('button'); btn.type = 'button'; btn.textContent = b; btn.addEventListener('click', fn); gateEl.querySelector('.card').appendChild(btn); }
   }
   var starting = false;
@@ -704,13 +768,14 @@
       gate('loading');
       return ensure(file('reference')).then(function (f) { if (!docIn(f, 'reference/main')) throw err('NO_REFERENCE'); });
     }).then(function () {
-      ready = true; starting = false; gate(null); resumeWrites();
+      ready = true; starting = false; gate(null); resumeWrites(); clearHealth('open');
       readyWaiters.splice(0).forEach(function (r) { r(); });
     }, function (e) {
       starting = false;
       /* The relay refused though the browser's copy said yes: access removed since. */
       if (e && e.code === 'NO_ACCESS') { rs.signIn({ reason: 'no-access', toolName: TOOL, gated: true }).catch(function () {}); return; }
       if (e && e.message === 'cancelled') return;
+      if (e && e.code !== 'OFFLINE' && !isLimit(e)) noteHealth('open', 'Problem', 'The IIF Planning HQ couldn’t open: ' + detail(e), fixFor(e));
       gate('error', e);
       if (isLimit(e)) untilUnlimited().then(function () { if (!ready) start(); });
     });
@@ -730,7 +795,9 @@
     start();
   }
 
-  /* ---------- a quiet line when a save has a problem ---------- */
+  /* ---------- a quiet line when a person's own save has a problem ----------
+     Calm words only, about their change (CN-120): what is wrong in the background
+     goes to System Health, not here. */
   var toastEl = null, toastT = null;
   function toast(text, tone) {
     if (!document.body) return;
@@ -748,18 +815,22 @@
   var troubled = false;
   function problem(e, lost) {
     status.lastError = (e && (e.code || e.message)) || 'error';
+    var own = e && (e.code === 'OFFLINE' || e.code === 'SIGNED_OUT' || e.status === 401);
     if (lost) {
-      var why = (e && (WHY[e.code] || e.message)) || 'relay error';
-      if (e && e.code === 'GITHUB') why = e.gh === 404
-        ? 'GitHub says the save relay’s key can’t see the iif-hq-data repository. It needs adding to the key’s repository list'
-        : 'GitHub refused the save' + (e.gh ? ': ' + e.gh + (e.message ? ' ' + e.message : '') : (e.message ? ': ' + e.message : ''));
-      toast('A change didn’t save (' + why + '). It has been taken back.', 'bad'); return;
+      var d = detail(e);
+      if (e && e.code === 'GITHUB' && e.gh === 404) d = 'GitHub says the save relay’s key can’t see the iif-hq-data repository.';
+      noteHealth('save', 'Problem', 'A change couldn’t be saved and was taken back: ' + d, e && e.code === 'GITHUB' && e.gh === 404 ? FIX.TOKEN : fixFor(e));
+      toast(e && e.code === 'TOO_BIG' ? 'That change couldn’t be saved because this part of the plan is full, so it has been taken back.'
+        : 'That change couldn’t be saved, so it has been taken back. Please try it again in a little while.', 'bad'); return;
     }
     troubled = true;
-    if (isLimit(e)) { toast('GitHub’s hourly limit was reached. Your change is kept here and will save shortly. Keep this tab open.'); return; }
-    toast(e && (e.status === 401 || e.code === 'SIGNED_OUT') ? 'Sign in again to finish saving — nothing is lost.' : 'Not saved yet — trying again. Keep this tab open.', 'bad');
+    if (isLimit(e)) { toast('Your change is kept here and will save shortly. Keep this tab open.'); return; }
+    if (!own) noteHealth('save', 'Warning', 'Saves are waiting and retrying: ' + detail(e), fixFor(e));
+    toast(e && (e.status === 401 || e.code === 'SIGNED_OUT') ? 'Sign in again to finish saving. Nothing is lost.'
+      : e && e.code === 'OFFLINE' ? 'You seem to be offline. Your change is kept here and will save when you’re back.'
+      : 'Your change is kept here and will save shortly. Keep this tab open.');
   }
-  function saved() { if (troubled && !anyPending()) { troubled = false; toast('All changes saved.'); } }
+  function saved() { clearHealth('save'); if (troubled && !anyPending()) { troubled = false; toast('All changes saved.'); } }
 
   /* ---------- the door ---------- */
   window.claude = {
@@ -773,6 +844,9 @@
   window.__mergeKit = { normVal: normVal, sameVal: sameVal, mergeRecord: mergeRecord, clashFields: clashFields };
   window.__hqRelay = { files: F, place: place, poll: function () { poll(true); }, pending: anyPending, status: status,
     why: function () { return WHY[status.lastError] || status.lastError || ''; },
+    health: { list: function () { return Object.keys(health).map(function (k) { return Object.assign({ key: k }, health[k]); })
+      .sort(function (a, b) { return (a.level === b.level ? 0 : a.level === 'Problem' ? -1 : 1) || a.since - b.since; }); },
+      onChange: function (fn) { healthL.push(fn); }, note: noteHealth, clear: clearHealth, visible: isJonna },
     config: { RELAY_URL: RELAY_URL, PROJECT: PROJECT, POLL_MS: POLL_MS, IDLE_POLL_MS: IDLE_POLL_MS, COOL_POLL_MS: COOL_POLL_MS, LIMIT_PAUSE_MS: LIMIT_PAUSE_MS } };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hookSession); else hookSession();
@@ -1590,6 +1664,12 @@ h1,h2,h3,h4,.card h3,.rm-ph h3,#iif-pane-t{text-wrap:balance}
 .btn.ghost.danger:hover{background:var(--bad-soft,rgba(179,55,44,.1));color:var(--bad)}
 .btn.ghost.danger.armed,.btn.ghost.danger.armed:hover{background:var(--bad);border-color:var(--bad);color:#fff}
 .cl .x.armed{width:auto;padding:0 8px;background:var(--bad);color:#fff;border-radius:4px;font-size:11.5px;font-weight:700}
+/* System Health (CN-120): one quiet line, only for Jonna, until there is a System Health page */
+.healthline{margin:22px 0 -8px;font-size:12px;color:var(--ink-3)}
+.healthline summary{cursor:pointer;list-style-position:inside}
+.healthline ul{margin:6px 0 0;padding-left:18px}
+.healthline li{margin:3px 0}
+.healthline .lv{font-weight:600;color:var(--ink-2)}
 /* sign-in, access and connection notices (resources.mismo.org) */
 /* account button: squared corners, same as Summit HQ and Team HQ */
 #rs-account{flex:0 0 auto;display:inline-flex;align-items:center}
@@ -1780,6 +1860,7 @@ c57 -33 76 -84 76 -200 0 -116 -19 -167 -76 -200 -32 -19 -52 -20 -294 -20
     </div>
   </section>
 
+  <div class="healthline" id="healthline" hidden></div>
   <div class="foot" id="foot"></div>
 </main>
 
@@ -2681,6 +2762,21 @@ function load(col,store,snap){
   SRC[col]=snap.docs.length?"db":"seed";
 }
 
+/* ---------- System Health (CN-120) ----------
+   Background problems never pop up. Until there is a System Health page they are one quiet
+   line under each page, shown only to Jonna: Problem or Warning, what's wrong, since when, the fix. */
+function renderHealth(){
+  const el=$("healthline"),H=window.__hqRelay&&__hqRelay.health;if(!el)return;
+  if(!H||!H.visible()){el.hidden=true;el.textContent="";return;}
+  const L=H.list(),p=L.filter(x=>x.level==="Problem").length,w=L.length-p;
+  const when=t=>new Date(t).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+  el.textContent="";el.hidden=false;
+  if(!L.length){el.append("System Health: nothing to report in this browser.");return;}
+  const sum=[p?p+(p===1?" problem":" problems"):"",w?w+(w===1?" warning":" warnings"):""].filter(Boolean).join(", ");
+  el.append(h("details",null,h("summary",null,"System Health: "+sum+" (only you see this)"),
+    h("ul",null,...L.map(x=>h("li",null,h("span",{class:"lv"},x.level),", since "+when(x.since)+": "+x.what+" Fix: "+x.fix)))));
+}
+
 /* ---------- boot ---------- */
 async function boot(){
   try{const r=await fetch("data.json");D=await r.json();}
@@ -2688,6 +2784,7 @@ async function boot(){
   setCycle(D.meta);D.seed.tasks.forEach(t=>T[t.id]=t);D.seed.raid.forEach(r=>R[r.id]=r);D.seed.autos.forEach(a=>A[a.id]=a);
   $("foot").append("Rolled forward from the "+PFYL+" IIF Project Plan, the FY 2025 Planning Details checklist, the RAID log and the 2026 InvFee Collections Tracker. Lender-level tracking lives in ",
     h("a",{href:D.meta.m360,target:"_blank",rel:"noopener"},"Member 360"),". Aptify stays the record for companies, quotations and payments.");
+  if(window.__hqRelay&&__hqRelay.health){renderHealth();__hqRelay.health.onChange(renderHealth);}
   $("t-add").addEventListener("click",addTask);$("undo-btn").addEventListener("click",undo);$("dg-csv").addEventListener("click",downloadBenefits);$("t-csv").addEventListener("click",downloadTasks);$("r-add").addEventListener("click",addRaid);
   $("t-view").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{tView=b.dataset.v;try{localStorage.setItem("iif.tView",tView);}catch(e){}renderTasks();}));
   $("r-show").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{rShow=b.dataset.v;$("r-show").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));renderRaid();}));

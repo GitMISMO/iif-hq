@@ -133,6 +133,61 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     'bar.h': 62, 'plate.x': 16, 'plate.y': 14.5, 'plate.h': 33, 'plate.w': 144.5, 'logo.h': 19, 'rule.h': 40, 'rule.x': 171.5 }));
   await check('Masthead on a tablet keeps the 68px bar', () => mastAt(768, 1024, { 'bar.h': 68, 'plate.x': 22, 'plate.y': 13 }));
 
+  /* 6. GitHub's hourly limit (CN-117, Nov 29, 2026): a forced 429 keeps the change and saves it after */
+  await check('Rate limit: a save that hits 429 is kept and sent after the pause', async () => {
+    const s = await open(opts());
+    s.relay.calls.length = 0; s.relay.limit = 1;
+    const r = await s.page.evaluate(() => window.claude.use('db').then(db => {
+      window.__saveResult = 'waiting';
+      db.doc('tasks/cn117-check').set({ title: 'Rate limit check', status: 'Not Started' })
+        .then(() => { window.__saveResult = 'saved'; }, e => { window.__saveResult = 'refused: ' + (e && (e.code || e.message)); });
+      return true;
+    }));
+    expect(r, 'the page store did not open');
+    await s.page.waitForTimeout(1500);
+    const mid = await s.page.evaluate(() => ({ res: window.__saveResult, pending: window.__hqRelay.pending(),
+      until: window.__hqRelay.status.limitedUntil - Date.now(), toast: (document.getElementById('hq-savestate') || {}).textContent || '' }));
+    expect(mid.res === 'waiting', 'the save should still be waiting, not ' + mid.res);
+    expect(mid.pending, 'the change was dropped from the page');
+    expect(mid.until > 4 * 60000 && mid.until <= 5 * 60000, 'reads and saves should pause about 5 minutes: ' + mid.until + 'ms');
+    expect(/will save shortly/.test(mid.toast), 'no quiet "will save shortly" line: ' + JSON.stringify(mid.toast));
+    expect(!s.store.tasks || !s.store.tasks.docs['tasks/cn117-check'], 'the change reached the relay during the pause');
+    const during = s.relay.calls.length;
+    await s.page.clock.runFor(4 * 60000);
+    expect(s.relay.calls.length === during, 'the page called the relay during the pause: ' + s.relay.calls.slice(during).join(', '));
+    await s.page.clock.runFor(2 * 60000); await s.page.waitForTimeout(1500);
+    await s.page.clock.runFor(3000); await s.page.waitForTimeout(1000);
+    const res = await s.page.evaluate(() => window.__saveResult);
+    expect(res === 'saved', 'after the pause the save should go through: ' + res);
+    expect(s.store.tasks && s.store.tasks.docs['tasks/cn117-check'] && s.store.tasks.docs['tasks/cn117-check'].title === 'Rate limit check', 'the kept change is not in the saved file');
+    noErrors(s.errs); await s.close();
+  });
+
+  await check('Rate limit: read timings (2 min busy, 15 min reference, none while hidden)', async () => {
+    const s = await open(opts());
+    const cfg = await s.page.evaluate(() => window.__hqRelay.config);
+    expect(cfg.POLL_MS >= 120000 && cfg.IDLE_POLL_MS >= 180000 && cfg.COOL_POLL_MS >= 900000, 'read timings too short: ' + JSON.stringify(cfg));
+    s.relay.calls.length = 0;
+    await s.page.clock.runFor(10 * 60000); await s.page.waitForTimeout(500);
+    const gets = n => s.relay.calls.filter(c => c === 'GET ' + n).length;
+    const busy = Object.keys(s.store).concat(['tasks', 'raid', 'autos']).filter((v, i, a) => a.indexOf(v) === i && v !== 'reference');
+    for (const n of busy) expect(gets(n) <= 5, n + ' was read ' + gets(n) + ' times in 10 minutes (at most every 2 minutes)');
+    expect(gets('reference') === 0, 'reference was read ' + gets('reference') + ' times in 10 minutes (every 15 minutes or more)');
+    expect(s.relay.calls.length > 0, 'nothing was re-read at all in 10 minutes');
+    await s.page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+    s.relay.calls.length = 0;
+    await s.page.clock.runFor(20 * 60000); await s.page.waitForTimeout(500);
+    expect(s.relay.calls.length === 0, 'the hidden tab called the relay: ' + s.relay.calls.join(', '));
+    await s.page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+    await s.page.waitForTimeout(1000);
+    const back = s.relay.calls.slice();
+    expect(back.length > 0, 'no catch-up read when the tab showed again');
+    expect(back.length === new Set(back).size, 'each file should be read once on catch-up: ' + back.join(', '));
+    noErrors(s.errs); await s.close();
+  });
+
   await browser.close();
   const failed = results.filter(r => !r.ok);
   console.log('\n' + (results.length - failed.length) + ' of ' + results.length + ' checks passed.');

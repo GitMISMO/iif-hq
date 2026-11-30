@@ -73,9 +73,17 @@
    and sent again, so two people editing different things never overwrite each
    other. Saves made within a moment of each other go out as one commit.
 
-   Seeing other people's changes: the relay has no push, so the files are re-read
-   every 30 seconds while the page is in use (every 2 minutes after ten idle
-   minutes, not at all while the tab is hidden).
+   Seeing other people's changes: the relay has no push, so the busy files (tasks,
+   raid, autos) are re-read every 2 minutes while the page is in use (every 3
+   minutes after ten idle minutes) and reference every 15 minutes; nothing at all
+   while the tab is hidden, with one catch-up read when it shows again.
+
+   GitHub's hourly limit (CN-014 / CN-117, Nov 29, 2026): every MISMO tool shares
+   the relay's one GitHub account and its 5,000 calls an hour. A rate-limit answer
+   (HTTP 429, error RATE_LIMITED, or "rate limit exceeded") pauses every relay call
+   from this page for 5 minutes, or until the reset time the answer gives. A save
+   that meets it is kept on the page (never taken back) and sent when the pause
+   ends, with a quiet line saying it will save shortly.
 
    Sign-in is the shared resources.mismo.org sign-in (/assets/session.js). Who
    may open it, and who may save, is set per person in People & Access.
@@ -86,7 +94,8 @@
 
   var RELAY_URL = 'https://rgvdi67cg27o5kcmiytcqbqnrm0hmztx.lambda-url.us-east-1.on.aws';
   var PROJECT = 'iif-hq', TOOL = 'IIF Planning HQ';
-  var POLL_MS = 30000, IDLE_POLL_MS = 120000, IDLE_AFTER = 10 * 60000, COOL_POLL_MS = 600000;
+  var POLL_MS = 120000, IDLE_POLL_MS = 180000, IDLE_AFTER = 10 * 60000, COOL_POLL_MS = 900000;
+  var LIMIT_PAUSE_MS = 5 * 60000, LIMIT_MAX_MS = 65 * 60000;   /* GitHub's hourly limit (CN-117) */
   function hot(name) { return name !== 'reference'; }
   var FLUSH_MS = 350, RETRY_MS = 8000;
   var MAX_FILE = 940000;        /* the relay takes at most 1,000,000 bytes a save */
@@ -123,10 +132,58 @@
   function idOf(path) { var s = String(path).split('/'); return s[s.length - 1]; }
 
   /* ---------- talking to the relay ---------- */
-  var status = { offline: false, lastError: '' };
+  var status = { offline: false, lastError: '', limitedUntil: 0 };
+  /* ---------- GitHub's hourly limit (CN-117) ----------
+     A rate-limit answer stops every relay call from this page until limitedUntil:
+     5 minutes, or the reset time the answer gives (never more than about an hour). */
+  function isLimit(e) { return !!e && e.code === 'RATE_LIMITED'; }
+  function limited() { return status.limitedUntil > now(); }
+  function isLimitAnswer(r, b) {
+    return r.status === 429 || (b && b.error === 'RATE_LIMITED') ||
+      /rate limit exceeded/i.test(String((b && (b.message || b.error)) || ''));
+  }
+  function resetAt(r, b) {
+    var t = 0, n;
+    var asTime = function (v) {
+      if (v === undefined || v === null || v === '') return 0;
+      if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(String(v))) { n = Number(v); return n > 1e12 ? n : n > 1e9 ? n * 1000 : 0; }
+      n = Date.parse(v); return isNaN(n) ? 0 : n;
+    };
+    b = b || {};
+    t = asTime(b.resetAt) || asTime(b.reset) || asTime(b.retryAt) ||
+      (Number(b.retryAfter) > 0 ? now() + Number(b.retryAfter) * 1000 : 0);
+    try {
+      if (!t) { n = Number(r.headers.get('Retry-After')); if (n > 0) t = now() + n * 1000; }
+      if (!t) t = asTime(r.headers.get('X-RateLimit-Reset'));
+    } catch (x) {}
+    return t;
+  }
+  var limitTimer = null;
+  function startLimit(until) {
+    var t = until && until > now() ? Math.min(until, now() + LIMIT_MAX_MS) : now() + LIMIT_PAUSE_MS;
+    if (t <= status.limitedUntil) return;
+    status.limitedUntil = t;
+    clearTimeout(limitTimer);
+    limitTimer = setTimeout(endLimit, t - now() + 1000 + Math.random() * 4000);
+  }
+  function endLimit() {
+    limitTimer = null;
+    if (limited()) { limitTimer = setTimeout(endLimit, status.limitedUntil - now() + 1000); return; }
+    /* the kept saves go out first, then one catch-up read if the tab is showing */
+    Object.keys(F).forEach(function (k) { var f = F[k]; if (f.pending.length && !f.waitingSignIn) schedule(f, 0); });
+    if (document.visibilityState !== 'hidden') setTimeout(function () { poll(true); }, 2000);
+  }
+  /* for reads a person is waiting on: a rate limit waits it out instead of failing */
+  function untilUnlimited() {
+    return new Promise(function (r) { setTimeout(r, Math.max(0, status.limitedUntil - now()) + 1000 + Math.random() * 4000); });
+  }
+  function ensureWaiting(f) {
+    return ensure(f).catch(function (e) { if (isLimit(e)) return untilUnlimited().then(function () { return ensureWaiting(f); }); throw e; });
+  }
   function net(method, name, body) {
     var rs = RS(), tok = rs && rs.token();
     if (!tok) return Promise.reject(err('SIGNED_OUT', 'Not signed in', 401));
+    if (limited()) return Promise.reject(err('RATE_LIMITED', 'Waiting out GitHub’s hourly limit', 429));
     var headers = { 'Authorization': 'Bearer ' + tok };
     if (body) headers['Content-Type'] = 'application/json';
     return fetch(RELAY_URL + '/' + PROJECT + '/data/' + encodeURIComponent(name), {
@@ -135,6 +192,7 @@
       status.offline = false;
       return r.json().catch(function () { return {}; }).then(function (b) {
         if (r.ok) return b;
+        if (isLimitAnswer(r, b)) { startLimit(resetAt(r, b)); throw err('RATE_LIMITED', (b && b.message) || 'rate limit exceeded', 429); }
         var e = err((b && b.error) || ('HTTP_' + r.status), b && b.message, r.status);
         e.gh = (b && typeof b.status === 'number') ? b.status : 0;   /* what GitHub itself answered */
         if (r.status === 401 && rs) { needSignIn(); }
@@ -287,7 +345,7 @@
         notify(f, true);
         schedule(f, FLUSH_MS);
       };
-      if (kind === 'update' && !f.loaded) ensure(f).then(go, function (e) { rej(e); });
+      if (kind === 'update' && !f.loaded) ensureWaiting(f).then(go, function (e) { rej(e); });
       else { if (!f.loaded) ensure(f).catch(function () {}); go(); }
     });
   }
@@ -306,6 +364,7 @@
   }
   function flush(f) {
     if (f.flushing || !f.pending.length) return;
+    if (limited()) return;            /* endLimit() sends it when GitHub's hourly limit resets */
     if (!(RS() && RS().token())) { f.waitingSignIn = true; needSignIn(); return; }
     f.flushing = true;
     var batch = f.pending.slice(), tries = 0;
@@ -331,6 +390,8 @@
       });
     };
     attempt().catch(function (e) {
+      /* GitHub's hourly limit: the change stays on the page and goes out when the pause ends */
+      if (isLimit(e)) { if (!limited()) startLimit(0); problem(e); return; }
       /* a 502 from the relay with TOKEN or GITHUB is a setup problem, not a blip: say so at
          once rather than retrying quietly forever */
       var transient = e && (e.code === 'OFFLINE' || e.status === 401 || e.code === 'SIGNED_OUT' ||
@@ -408,7 +469,7 @@
   }
   var DIG_FILES = ['tasks', 'raid', 'autos', 'reference'];
   function digestReady() { return DIG_FILES.every(function (n) { return file(n).loaded; }); }
-  function loadDigest() { return Promise.all(DIG_FILES.map(function (n) { return ensure(file(n)); })); }
+  function loadDigest() { return Promise.all(DIG_FILES.map(function (n) { return ensureWaiting(file(n)); })); }
 
   /* ---------- snapshots and listeners ---------- */
   function docSnap(path, data, pending) {
@@ -466,7 +527,7 @@
   /* ---------- the store, in the shape the tabs already use ---------- */
   function docRef(path) {
     var p = path === DIGEST ? { id: 'latest', file: null } : place(path);
-    var need = function () { return path === DIGEST ? loadDigest() : ensure(file(p.file)); };
+    var need = function () { return path === DIGEST ? loadDigest() : ensureWaiting(file(p.file)); };
     return {
       id: p.id, path: path,
       get: function () { return need().then(function () { return docSnap(path, docValue(path), false); }); },
@@ -493,7 +554,7 @@
       limit: function (n) { return collRef(coll, n); },
       where: function () { return ref; }, orderBy: function () { return ref; },
       get: function () {
-        return ensure(file(place(coll + '/x').file)).then(function () {
+        return ensureWaiting(file(place(coll + '/x').file)).then(function () {
           var s = collSnap(coll, null, false);
           if (max && s.docs.length > max) { s.docs = s.docs.slice(0, max); s.size = s.docs.length; }
           return s;
@@ -501,7 +562,7 @@
       },
       onSnapshot: function (cb, errCb) {
         var l = { coll: coll, cb: cb, primed: false, last: {} }; collL.push(l);
-        ensure(file(place(coll + '/x').file)).then(function () {
+        ensureWaiting(file(place(coll + '/x').file)).then(function () {
           if (l.primed) return;
           var docs = collDocs(coll); Object.keys(docs).forEach(function (p) { l.last[p] = JSON.stringify(docs[p]); });
           l.primed = true; cb(collSnap(coll, null, false));
@@ -524,7 +585,7 @@
   });
   function poll(force) {
     if (!ready || !(RS() && RS().token())) return;
-    if (!force && document.visibilityState === 'hidden') return;
+    if (document.visibilityState === 'hidden' || limited()) return;
     var idle = now() - lastActive > IDLE_AFTER;
     Object.keys(F).forEach(function (k) {
       var f = F[k];
@@ -572,7 +633,7 @@
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && input.url) || '';
     if (/(^|\/)data\.json(\?|$)/.test(url) && url.indexOf(RELAY_URL) !== 0) {
-      return whenReady().then(function () { return ensure(file('reference')); }).then(function (f) {
+      return whenReady().then(function () { return ensureWaiting(file('reference')); }).then(function (f) {
         var d = docIn(f, 'reference/main');
         if (!d) throw err('NO_REFERENCE', 'The plan’s starting data is missing from iif-hq-data (data/reference.json).');
         return new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -591,7 +652,8 @@
     GITHUB: 'GitHub refused the save. The save relay’s GitHub key most likely doesn’t include the iif-hq-data repository yet.',
     CONFIG_UNAVAILABLE: 'The save relay can’t read its settings right now.',
     NO_REFERENCE: 'The plan’s starting data is missing from iif-hq-data (data/reference.json).',
-    OFFLINE: 'The IIF Planning HQ couldn’t reach the save relay. Check your connection.'
+    OFFLINE: 'The IIF Planning HQ couldn’t reach the save relay. Check your connection.',
+    RATE_LIMITED: 'MISMO’s tools have used up GitHub’s hourly allowance. The IIF Planning HQ will open by itself in a few minutes.'
   };
   /* The gate sits UNDER the shared sign-in box (session.js draws it at z-index 9500),
      so pressing Sign In shows that box on top rather than behind this card. */
@@ -650,6 +712,7 @@
       if (e && e.code === 'NO_ACCESS') { rs.signIn({ reason: 'no-access', toolName: TOOL, gated: true }).catch(function () {}); return; }
       if (e && e.message === 'cancelled') return;
       gate('error', e);
+      if (isLimit(e)) untilUnlimited().then(function () { if (!ready) start(); });
     });
   }
   function resumeWrites() {
@@ -693,6 +756,7 @@
       toast('A change didn’t save (' + why + '). It has been taken back.', 'bad'); return;
     }
     troubled = true;
+    if (isLimit(e)) { toast('GitHub’s hourly limit was reached. Your change is kept here and will save shortly. Keep this tab open.'); return; }
     toast(e && (e.status === 401 || e.code === 'SIGNED_OUT') ? 'Sign in again to finish saving — nothing is lost.' : 'Not saved yet — trying again. Keep this tab open.', 'bad');
   }
   function saved() { if (troubled && !anyPending()) { troubled = false; toast('All changes saved.'); } }
@@ -709,7 +773,7 @@
   window.__mergeKit = { normVal: normVal, sameVal: sameVal, mergeRecord: mergeRecord, clashFields: clashFields };
   window.__hqRelay = { files: F, place: place, poll: function () { poll(true); }, pending: anyPending, status: status,
     why: function () { return WHY[status.lastError] || status.lastError || ''; },
-    config: { RELAY_URL: RELAY_URL, PROJECT: PROJECT, POLL_MS: POLL_MS } };
+    config: { RELAY_URL: RELAY_URL, PROJECT: PROJECT, POLL_MS: POLL_MS, IDLE_POLL_MS: IDLE_POLL_MS, COOL_POLL_MS: COOL_POLL_MS, LIMIT_PAUSE_MS: LIMIT_PAUSE_MS } };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hookSession); else hookSession();
 })();

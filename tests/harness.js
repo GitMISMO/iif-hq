@@ -21,6 +21,9 @@ async function open(opts = {}) {
   const puts = [], shas = {};
   let ver = 0;
   const store = opts.store || {};
+  /* relay.limit = n answers the next n relay calls with GitHub's rate limit (HTTP 429, CN-117);
+     relay.calls lists every call the page made, as "GET tasks" / "PUT tasks" */
+  const relay = { limit: 0, calls: [] };
   if (!store.reference) store.reference = { docs: { 'reference/main': JSON.parse(fs.readFileSync(path.join(__dirname, 'sample-reference.json'), 'utf8')) } };
   await page.route('**/*', async r => {
     const u = r.request().url();
@@ -30,6 +33,11 @@ async function open(opts = {}) {
     if (u.includes('lambda-url')) {
       /* like the real relay: each file has a version, and a save from an older version is refused (409) */
       const name = decodeURIComponent((u.split('/data/')[1] || '').split('?')[0]);
+      relay.calls.push(r.request().method() + ' ' + name);
+      if (relay.limit > 0) {
+        relay.limit--;
+        return r.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }) });
+      }
       if (r.request().method() === 'GET')
         return r.fulfill({ contentType: 'application/json', body: JSON.stringify(store[name] ? { data: store[name], sha: shas[name] || 's0' } : { data: null }) });
       let body = {}; try { body = JSON.parse(r.request().postData() || '{}'); } catch (e) {}
@@ -46,7 +54,7 @@ async function open(opts = {}) {
   if (page.clock && page.clock.install) await page.clock.install({ time: new Date(NOW) }).catch(() => {});
   await page.goto('http://hq.test/iif-hq/');
   await page.waitForTimeout(opts.settle || 3000);
-  return { browser, page, errs, puts, store, close: () => opts.browser ? page.close() : browser.close() };
+  return { browser, page, errs, puts, store, relay, close: () => opts.browser ? page.close() : browser.close() };
 }
 
 /* The shared Back-button helper (resources.mismo.org/assets/back.js) is tested as it is live:

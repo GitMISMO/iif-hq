@@ -24,6 +24,13 @@ Masthead: Certification Management's, to the pixel (CN-053; `hub/standards/mismo
 number. The December hat comes from the shared `/assets/holiday.js` (loaded by session.js); never add
 the old `.santa` / `#mismo-hat` / `data-season` hat back.
 
+GitHub's hourly limit (CN-117): every tool on the save relay shares one GitHub account and its 5,000
+calls an hour. This page re-reads tasks, decisions and automations every 2 minutes (3 when idle), the
+starting plan every 15 minutes, and nothing while the tab is hidden (one catch-up read when it shows).
+A rate-limit answer (HTTP 429, RATE_LIMITED, or "rate limit exceeded") pauses every relay call for 5
+minutes or until the reset time given; a save made then is kept on the page and sent after, never
+taken back. Don't shorten these timings.
+
 ## Checks
 `npm install`, `npx playwright install chromium`, then `npm test` opens the page in a headless
 browser against a pretend sign-in and a pretend save relay (`tests/harness.js`) with made-up sample

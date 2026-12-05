@@ -1,5 +1,5 @@
 # iif-hq
-IIF Planning HQ: planning and tracking the Innovation Investment Fee cycle, from kickoff to collections.
+IIF Planning HQ: planning and tracking the Innovation Investment Fund (IIF) cycle, from kickoff to collections.
 Live at https://resources.mismo.org/iif-hq/ (sign-in required).
 
 Set up the same way as Summit HQ. The plan lives in the private `iif-hq-data` repo and is saved

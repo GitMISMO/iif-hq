@@ -257,6 +257,37 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     }
   });
 
+  /* Page safety list (CN-237, Dec 6, 2026): a Content-Security-Policy, before any script, naming the only places
+     the page may load code from or send data to. Missing, late or too loose fails the check. */
+  await check('Page safety list (Content-Security-Policy) is present and tight', async () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const m = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i.exec(html);
+    expect(m, 'index.html has no page safety list (Content-Security-Policy meta tag)');
+    expect(m.index < html.search(/<script/i), 'the page safety list must come before the first script');
+    const dir = {};
+    m[1].split(';').map(x => x.trim()).filter(Boolean).forEach(x => { const [k, ...v] = x.split(/\s+/); dir[k] = v; });
+    for (const need of ['default-src', 'script-src', 'connect-src', 'object-src', 'base-uri', 'form-action'])
+      expect(dir[need], 'the page safety list has no ' + need);
+    expect(!m[1].includes("'unsafe-eval'"), "the page safety list allows 'unsafe-eval'");
+    expect(!dir['script-src'].some(v => v === '*' || v === 'https:' || v === 'http:' || v === 'data:'), 'script-src lets code load from anywhere');
+    expect(!dir['connect-src'].some(v => v === '*' || v === 'https:' || v === 'http:'), 'connect-src lets data go anywhere');
+    expect(dir['object-src'].join(' ') === "'none'", "object-src should be 'none'");
+    const relay = (/RELAY_URL\s*=\s*['"]([^'"]+)['"]/.exec(html) || [])[1];
+    expect(relay, 'could not find RELAY_URL in the page');
+    expect(dir['connect-src'].includes(new URL(relay).origin), 'connect-src does not include the save relay ' + new URL(relay).origin);
+  });
+
+  await check('Page safety list: no page is blocked by it', async () => {
+    const s = await open(opts());
+    const blocked = await s.page.evaluate(() => window.__cspBlocked || []);
+    expect(!blocked.length, 'the page safety list blocked: ' + [...new Set(blocked)].join(', '));
+    const tabs = await s.page.$$eval('.hq nav button[data-hq]', bs => bs.map(b => b.dataset.hq));
+    for (const t of tabs) { await s.page.click('.hq nav button[data-hq="' + t + '"]'); await s.page.waitForTimeout(200); }
+    const all = await s.page.evaluate(() => window.__cspBlocked || []);
+    expect(!all.length, 'the page safety list blocked: ' + [...new Set(all)].join(', '));
+    noErrors(s.errs); await s.close();
+  });
+
   await browser.close();
   const failed = results.filter(r => !r.ok);
   console.log('\n' + (results.length - failed.length) + ' of ' + results.length + ' checks passed.');

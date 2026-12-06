@@ -13,6 +13,11 @@ Who can do what (set per person in People & Access):
 Before uploading a new copy of index.html, download the current one from GitHub first and
 make changes to that copy, so nothing that changed since is undone.
 
+Goes live only after its checks pass (CN-237): every change to main runs the Checks and Publish workflow,
+which runs `npm test` and publishes only if every check passes; otherwise the live page stays as it was.
+The page has a page safety list (Content-Security-Policy) naming the only places it may load code from or
+send data to. See DEVELOPING.md.
+
 Back and Forward: the browser's Back button goes to the last page you were on and closes an open
 panel first (on a narrow screen, the open menu too); it never undoes a change. This comes from the
 shared `/assets/back.js` (owned by Forms and shared pages), loaded right after `/assets/session.js`;
@@ -43,5 +48,5 @@ and never names GitHub, the relay, a key, a flow, a job or a repository.
 `npm install`, `npx playwright install chromium`, then `npm test` opens the page in a headless
 browser against a pretend sign-in and a pretend save relay (`tests/harness.js`) with made-up sample
 data (`tests/sample-reference.json`), and runs the checks in `tests/run.js`. Nothing real is read or
-changed. Run them before uploading a new index.html; when you add a feature, add a check for it.
+changed. Run them before uploading a new index.html (GitHub runs them again before publishing); when you add a feature, add a check for it.
 The Back checks use the live `https://resources.mismo.org/assets/back.js` (or `MISMO_BACK=<file>`).

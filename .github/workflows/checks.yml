@@ -1,0 +1,68 @@
+# Checks every change to IIF Planning HQ, and publishes it only when every check passes (CN-237, Dec 6, 2026).
+# Like the Assessor Portal: GitHub Pages' source is GitHub Actions, so a change that fails a check is not
+# published and resources.mismo.org/iif-hq/ stays as it was until the next change passes. See DEVELOPING.md.
+name: Checks and Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install the checking tools
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Every check in npm test (made-up sample data and a pretend save relay; nothing real is read or changed)
+        run: npm test
+
+  # Publish only after every check above passed, and only from main. Packaging and publishing are two jobs,
+  # as in GitHub's own Pages workflow, so a re-run of a failed publish re-runs only the publish.
+  package:
+    needs: check
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Package the page (index.html only; the checks and tools stay out of the published site)
+        run: |
+          mkdir -p _site
+          cp index.html _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4

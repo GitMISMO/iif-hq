@@ -17,6 +17,8 @@ async function open(opts = {}) {
   const browser = opts.browser || await chromium.launch();
   const page = await browser.newPage({ viewport: { width: opts.w || 1440, height: opts.h || 900 } });
   const errs = [];
+  /* anything the page safety list (Content-Security-Policy, CN-237) refuses is listed in window.__cspBlocked */
+  await page.addInitScript(() => { window.__cspBlocked = []; document.addEventListener('securitypolicyviolation', e => window.__cspBlocked.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline'))); });
   page.on('pageerror', e => errs.push(e.message));
   const puts = [], shas = {};
   let ver = 0;

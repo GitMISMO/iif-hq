@@ -6,7 +6,11 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const NOW = '2026-11-25T14:00:00';
+/* The page's clock is fixed for every check, so no check depends on today's date (CN-274).
+   HQ_TEST_NOW moves it, to prove that: HQ_TEST_NOW=2027-02-28T23:30:00 npm test (a month's
+   last day) and HQ_TEST_NOW=2026-12-31T23:30:00 npm test (the year's last day) must pass too. */
+const NOW = process.env.HQ_TEST_NOW || '2026-11-25T14:00:00';
+if (isNaN(new Date(NOW))) throw new Error('HQ_TEST_NOW is not a date: ' + NOW);
 
 const SESSION = who => `window.ResourcesSession={current:()=>(${JSON.stringify(who || { email: 'tester@example.org', name: 'Test Person' })}),
   token:()=>'t',canEdit:()=>true,role:()=>'admin',requireAccess:()=>Promise.resolve(),signIn:()=>Promise.resolve(),
@@ -58,7 +62,8 @@ async function open(opts = {}) {
     if (u.startsWith('http://hq.test')) return r.fulfill({ status: 404, body: '' });
     return r.abort();
   });
-  if (page.clock && page.clock.install) await page.clock.install({ time: new Date(NOW) }).catch(() => {});
+  /* never run on the real clock: if the clock can't be fixed, the check fails */
+  await page.clock.install({ time: new Date(NOW) });
   await page.goto('http://hq.test/iif-hq/');
   await page.waitForTimeout(opts.settle || 3000);
   return { browser, page, errs, puts, store, relay, close: () => opts.browser ? page.close() : browser.close() };

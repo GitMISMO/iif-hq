@@ -288,6 +288,29 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     noErrors(s.errs); await s.close();
   });
 
+  /* Storage watch (CN-274, Dec 6, 2026): a part of the plan over 70% of the relay's 1 MB limit goes on System Health */
+  await check('Storage watch: a part of the plan over 716,800 bytes goes on System Health, never in a pop-up', async () => {
+    const big = { docs: {} };
+    for (let i = 0; i < 40; i++) big.docs['raid/r' + i] = { type: 'Risk', desc: 'Made-up risk ' + i, notes: 'x'.repeat(19000), status: 'Open' };
+    const s = await open(opts({ who: JONNA, store: { raid: big } }));
+    await s.page.click('.hq nav button[data-hq="raid"]').catch(() => {});
+    await s.page.evaluate(() => window.__hqRelay.poll()); await s.page.waitForTimeout(1500);
+    let H = await s.page.evaluate(() => window.__hqRelay.health.list());
+    const w = H.find(x => x.key === 'size:raid');
+    expect(w && w.level === 'Warning' && /data\/raid\.json/.test(w.what) && /716,800/.test(w.what) && /\d{3},\d{3} bytes/.test(w.what) && w.fix,
+      'no System Health warning naming the file and its size: ' + JSON.stringify(H));
+    expect(!H.some(x => x.key === 'size:tasks'), 'a small file was flagged: ' + JSON.stringify(H));
+    expect(!(await savestate(s)), 'the storage watch put up a pop-up: ' + await savestate(s));
+    const toast = await s.page.evaluate(() => document.getElementById('toast').className);
+    expect(!/\bon\b/.test(toast), 'the page toast showed for the storage watch');
+    /* once the file is small again, the warning clears */
+    s.store.raid = { docs: { 'raid/r1': { type: 'Risk', desc: 'Made-up risk', notes: '', status: 'Open' } } };
+    await s.page.evaluate(() => window.__hqRelay.poll()); await s.page.waitForTimeout(1500);
+    H = await s.page.evaluate(() => window.__hqRelay.health.list());
+    expect(!H.some(x => x.key === 'size:raid'), 'the warning did not clear once the file was small again: ' + JSON.stringify(H));
+    noErrors(s.errs); await s.close();
+  });
+
   await browser.close();
   const failed = results.filter(r => !r.ok);
   console.log('\n' + (results.length - failed.length) + ' of ' + results.length + ' checks passed.');

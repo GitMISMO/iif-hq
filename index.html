@@ -272,11 +272,30 @@
       f.server = got.content; f.sha = got.sha; f.loaded = true; f.loadedAt = now(); f.view = null;
       f.loading = null;
       if (before !== JSON.stringify(f.server)) notify(f, false);
+      watchSize(f);
       return f;
     }, function (e) { f.loading = null; throw e; });
     return f.loading;
   }
   function ensure(f) { return f.loaded ? Promise.resolve(f) : load(f); }
+
+  /* ---------- storage watch (CN-274, Dec 6, 2026) ----------
+     The relay takes at most 1 MB a file. Each part of the plan is measured as it is
+     stored in iif-hq-data (two-space JSON) every time it is read or saved; over 70%
+     of 1 MB (716,800 bytes) it goes on System Health (Jonna only, never a pop-up),
+     and iif-hq-data's daily Storage Watch check fails for the Failure Watcher. */
+  var SIZE_WARN = 716800;
+  function storedBytes(c) {
+    var t = JSON.stringify(c, null, 2) + '\n';
+    try { return new TextEncoder().encode(t).length; } catch (x) { return t.length; }
+  }
+  function watchSize(f) {
+    var n = storedBytes(f.server), key = 'size:' + f.name;
+    if (n > SIZE_WARN) noteHealth(key, 'Warning', 'data/' + f.name + '.json in iif-hq-data is ' + n.toLocaleString('en-US') +
+      ' bytes, over 70% of the save relay’s 1 MB limit (716,800 bytes).', FIX.TOO_BIG);
+    else clearHealth(key);
+    return n;
+  }
 
   /* ---------- saving only what changed (November 5, 2026) ----------
      A record can sit open on someone's screen for hours. A save used to write the
@@ -423,6 +442,7 @@
           f.pending = f.pending.filter(function (op) { return batch.indexOf(op) < 0; }); f.view = null;
           batch.forEach(function (op) { op.res(); });
           notify(f, false);
+          watchSize(f);
           saved();
         });
       }).catch(function (e) {

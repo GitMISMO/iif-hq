@@ -7,6 +7,14 @@ The page is one file, `index.html`, published at https://resources.mismo.org/iif
 pretend sign-in and a pretend save relay with made-up sample data (`tests/`), so nothing real is read or changed.
 When you add a feature, add a check for it in `tests/run.js`.
 
+No check may depend on today's date (CN-274): `tests/harness.js` fixes the page's clock at Nov 25, 2026, 2 PM
+(a check fails if it can't), and sample dates are built from that. After changing a check, run it on a month's last
+day and on Dec 31 too: `HQ_TEST_NOW=2027-02-28T23:30:00 npm test` and `HQ_TEST_NOW=2026-12-31T23:30:00 npm test`.
+
+Storage watch (CN-274): the page measures each part of the plan on every read and save and puts any file over
+716,800 bytes (70% of the relay's 1 MB) on System Health; iif-hq-data's daily **Storage Watch** workflow
+(`tools/storage-watch.py`) fails for the same files, for the Failure Watcher.
+
 ## Goes live (publish steps)
 Commit to `main` (or merge a pull request). The GitHub Actions workflow **Checks and Publish**
 (`.github/workflows/checks.yml`) runs `npm test` first and publishes `index.html` to resources.mismo.org/iif-hq/

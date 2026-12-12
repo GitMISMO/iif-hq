@@ -2,6 +2,40 @@
 IIF Planning HQ: planning and tracking the Innovation Investment Fund (IIF) cycle, from kickoff to collections.
 Live at https://resources.mismo.org/iif-hq/ (sign-in required).
 
+This file is the full guide: read it and you know how to work on IIF Planning HQ safely. DEVELOPING.md has the
+check and publish details; DATA-INVENTORY.md lists the personal data it keeps; CHANGELOG.md is the history.
+
+## What it does
+Staff use it to run the yearly IIF cycle: the task list (due dates, owners, Done marks), decisions and risks (RAID), the
+automations list (A01 and so on), and last cycle's figures with the starting plan. Roles (set per person in People & Access):
+Admin and Staff change the plan, View is read-only.
+
+## Where it lives
+- Code: this repository (GitMISMO/iif-hq). The whole page is one file, `index.html` (about 210 KB), plus `tests/`.
+- Data: the private GitMISMO/iif-hq-data (`data/tasks.json`, `raid.json`, `autos.json`, `reference.json`; also a read-only
+  `reading-copy/` with the Dec 4, 2026 Smartsheet archive). Every save is a commit there. Never put data, a key or a
+  token in this repository.
+- Live page: GitHub Pages, https://resources.mismo.org/iif-hq/. Saves go through the resources.mismo.org save relay under
+  the project key `iif-hq`; sign-in comes from the shared `/assets/session.js`.
+
+## Build, test, publish
+- Test: `npm ci`, `npx playwright install chromium`, `npm test` (see Checks below). Add a check for every feature.
+- Publish: commit to `main`. The Checks and Publish workflow (`.github/workflows/checks.yml`) runs `npm test` and
+  publishes `index.html` only if every check passes. A pull request runs the checks only. By hand:
+  `gh workflow run checks.yml -R GitMISMO/iif-hq`. Roll back with `git revert` and push.
+- Changes go through Change Notices in GitMISMO/mismo-connections (read its README.md and BUILD-STANDARDS.md first).
+  Only change this system, never another system's repository or data.
+
+## What it connects to
+- Member 360 reads the due dates and Done marks of nine key tasks (t006, t014, t017, t033, t046, t063, t082, t903, t088)
+  from `iif-hq/data/tasks` in iif-hq-data, read only, to show the IIF cycle timeline. One way only. Never rename or remove
+  those task IDs: Member 360 would fall back to its built-in date. IIF Planning HQ only links to Member 360 for lender
+  status.
+- The save relay (reads and saves), `/assets/session.js`, `/assets/back.js`, `/assets/holiday.js` (shared, owned elsewhere)
+  and Google Fonts. These are the only places the page may reach (page safety list, below).
+- iif-hq-data's daily Storage Watch workflow checks file sizes.
+
+## The rules and decisions
 Set up the same way as Summit HQ. The plan lives in the private `iif-hq-data` repo and is saved
 through the resources.mismo.org relay under the project key `iif-hq`. No token, secret or plan data is
 ever kept in this repo.

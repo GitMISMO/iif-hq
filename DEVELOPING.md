@@ -1,5 +1,7 @@
 # Developing IIF Planning HQ
 
+Personal data kept for this system, and what the retention rule would clear: DATA-INVENTORY.md.
+
 The page is one file, `index.html`, published at https://resources.mismo.org/iif-hq/.
 
 ## Checks

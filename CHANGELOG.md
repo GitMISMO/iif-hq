@@ -1,5 +1,6 @@
 # Changelog
 
+- Dec 12, 2026: Automatic accessibility scan (CN-500, iif-a11y). npm test now scans every menu page with axe-core and fails on any problem, and GitHub already runs npm test on every change (iif-2). The first scan found and we fixed: low-contrast grey and orange text, a clickable bar inside an image label, and phase buttons whose label did not start with their visible text. Slightly darker text colours; nothing works differently.
 - Dec 12, 2026: Added DATA-INVENTORY.md (what personal data IIF Planning HQ keeps, per the 5 year / 2 year rule; 0 people would be cleared; nothing changed or cleared) and expanded the README into a full guide (what it does, where it lives, build/test/publish, connections, rules). The page itself is unchanged.
 
 - Dec 6, 2026: Storage watch and date-proof checks (CN-274). A part of the plan that grows past 70% of the save relay's 1 MB limit (716,800 bytes) now shows on System Health (only Jonna sees it) with the file and its size, and iif-hq-data's new daily Storage Watch check fails for it so the Failure Watcher hears of it. The checks now always run on a fixed clock and fail if they can't, and pass on a month's last day and on Dec 31. Added one check to npm test. Nothing on the page looks or works differently for staff.

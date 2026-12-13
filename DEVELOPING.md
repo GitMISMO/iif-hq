@@ -9,6 +9,8 @@ The page is one file, `index.html`, published at https://resources.mismo.org/iif
 pretend sign-in and a pretend save relay with made-up sample data (`tests/`), so nothing real is read or changed.
 When you add a feature, add a check for it in `tests/run.js`.
 
+Accessibility scan (CN-500, Dec 12, 2026): `npm test` also runs axe-core (WCAG 2.0/2.1 A and AA) on every menu page and fails on any problem (labels, contrast, keyboard use). Fix the page, don't loosen the check. GitHub runs all checks on every push and pull request (`.github/workflows/checks.yml`).
+
 No check may depend on today's date (CN-274): `tests/harness.js` fixes the page's clock at Nov 25, 2026, 2 PM
 (a check fails if it can't), and sample dates are built from that. After changing a check, run it on a month's last
 day and on Dec 31 too: `HQ_TEST_NOW=2027-02-28T23:30:00 npm test` and `HQ_TEST_NOW=2026-12-31T23:30:00 npm test`.

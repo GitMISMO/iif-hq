@@ -311,6 +311,22 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     noErrors(s.errs); await s.close();
   });
 
+  /* Accessibility scan (iif-a11y, CN-500, Dec 12, 2026): axe-core scans every menu page and fails on any problem */
+  await check('Accessibility scan: every menu page has no axe-core problems', async () => {
+    const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+    const s = await open(opts());
+    const tabs = await s.page.$$eval('.hq nav button[data-hq]', bs => bs.map(b => b.dataset.hq));
+    const found = [];
+    for (const t of tabs) {
+      await s.page.click('.hq nav button[data-hq="' + t + '"]'); await s.page.waitForTimeout(300);
+      await s.page.evaluate(axeSrc);
+      const r = await s.page.evaluate(() => axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } }));
+      for (const v of r.violations) found.push(t + ': ' + v.id + ' (' + v.impact + ') ' + v.help + ' - ' + v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | '));
+    }
+    expect(!found.length, found.length + ' accessibility problem(s):\n' + found.join('\n'));
+    noErrors(s.errs); await s.close();
+  });
+
   await browser.close();
   const failed = results.filter(r => !r.ok);
   console.log('\n' + (results.length - failed.length) + ' of ' + results.length + ' checks passed.');

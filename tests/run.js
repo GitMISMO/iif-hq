@@ -327,6 +327,27 @@ const noErrors = (errs, where) => expect(!errs.length, 'Page errors' + (where ? 
     noErrors(s.errs); await s.close();
   });
 
+  /* Page errors (iif-errs, CN-722): sent to the relay for the health report, once per kind */
+  await check('Page errors go to the relay once per kind, with no personal data', async () => {
+    const s = await open(opts());
+    expect(!s.relay.errors.length, 'a clean page sent errors: ' + JSON.stringify(s.relay.errors));
+    await s.page.evaluate(() => {
+      /* from a real script tag: the fixed clock swallows errors thrown inside its timers */
+      const boom = () => { const t = document.createElement('script'); t.textContent = "throw new Error('made-up failure for someone@example.org 1234567')"; document.body.appendChild(t); };
+      boom(); boom();
+      Promise.reject(new Error('made-up rejection'));
+      Promise.reject(Object.assign(new Error('offline'), { code: 'OFFLINE' }));
+    });
+    await s.page.clock.runFor(100); await s.page.waitForTimeout(500);
+    const E = s.relay.errors;
+    expect(E.length === 2, 'expected one of each kind, got ' + JSON.stringify(E));
+    const a = E.find(e => /made-up failure/.test(e.msg));
+    expect(a && /\[email\]/.test(a.msg) && /\[number\]/.test(a.msg) && a.page === '/iif-hq/', 'wrong report: ' + JSON.stringify(E));
+    expect(E.some(e => e.msg === 'Unhandled: made-up rejection'), 'the rejection was not sent: ' + JSON.stringify(E));
+    expect(!(await s.page.evaluate(() => window.__cspBlocked.length)), 'the page safety list blocked something');
+    await s.close();
+  });
+
   await browser.close();
   const failed = results.filter(r => !r.ok);
   console.log('\n' + (results.length - failed.length) + ' of ' + results.length + ' checks passed.');

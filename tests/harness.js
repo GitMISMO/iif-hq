@@ -30,13 +30,18 @@ async function open(opts = {}) {
   /* relay.limit = n answers the next n relay calls with GitHub's rate limit (HTTP 429, CN-117);
      relay.calls lists every call the page made, as "GET tasks" / "PUT tasks" */
   /* relay.fail = { n, status, body } answers the next n relay calls with that error (CN-120) */
-  const relay = { limit: 0, calls: [], fail: null };
+  const relay = { limit: 0, calls: [], fail: null, errors: [] };
   if (!store.reference) store.reference = { docs: { 'reference/main': JSON.parse(fs.readFileSync(path.join(__dirname, 'sample-reference.json'), 'utf8')) } };
   await page.route('**/*', async r => {
     const u = r.request().url();
     if (u.startsWith('http://hq.test/iif-hq/')) return r.fulfill({ body: fs.readFileSync(file), contentType: 'text/html' });
     if (u.includes('/assets/session.js')) return r.fulfill({ contentType: 'application/javascript', body: SESSION(opts.who) });
     if (u.includes('/assets/back.js')) return r.fulfill({ contentType: 'application/javascript', body: await backJs() });
+    /* page errors (CN-722) are kept apart from the plan's reads and saves */
+    if (u.includes('lambda-url') && u.endsWith('/iif-hq/errors')) {
+      relay.errors.push(JSON.parse(r.request().postData() || '{}'));
+      return r.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+    }
     if (u.includes('lambda-url')) {
       /* like the real relay: each file has a version, and a save from an older version is refused (409) */
       const name = decodeURIComponent((u.split('/data/')[1] || '').split('?')[0]);

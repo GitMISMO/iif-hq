@@ -19,6 +19,9 @@ Everyone in these files is MISMO or MBA staff, a vendor team (ICE) or a named ro
 members, or email-list sign-ups. Distinct work email addresses across data/: 5 (3 MISMO or MBA staff, 1 shared MISMO
 mailbox, 1 outside lender-side address in a note). About a dozen distinct people are named as owners or editors.
 
+Page errors (`health/errors.json`, CN-722) keep no names, accounts or addresses (emails and long numbers are blanked)
+and are dropped after 14 days.
+
 ## What counts as activity here
 A person's activity is being named as an owner of a task, or making a change in the page (each save records who and when
 in `updatedBy`, `updatedAt` and `hist`), plus being named in a new note. Any of these starts the 5 years over.

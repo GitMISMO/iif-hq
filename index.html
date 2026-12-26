@@ -12,6 +12,37 @@
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://rgvdi67cg27o5kcmiytcqbqnrm0hmztx.lambda-url.us-east-1.on.aws; frame-src 'none'; object-src 'none'; worker-src 'self' blob:; base-uri 'self'; form-action 'self'"><!-- Page safety list (CN-237): the only places this page may load code from or send data to. Add a new place here in the same change that starts using it; npm test fails without it. --><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>IIF Planning HQ</title>
 <link rel="icon" type="image/png" sizes="48x48" href="https://resources.mismo.org/assets/favicon-48x48.png">
+<!-- Page errors (CN-722, iif-errs): an error on someone's screen goes to the save relay, which keeps
+     one row per kind in iif-hq-data health/errors.json for the daily health report. No sign-in, once
+     per kind per page load, at most 10, no personal data. A failed send is ignored. First script on
+     the page, so it also catches errors in the ones after it. -->
+<script>(function(){
+  var URL_ = 'https://rgvdi67cg27o5kcmiytcqbqnrm0hmztx.lambda-url.us-east-1.on.aws/iif-hq/errors';
+  var sent = {}, n = 0;
+  /* expected answers the page already handles (offline, signed out, GitHub's hourly limit) */
+  var EXPECTED = /^(OFFLINE|SIGNED_OUT|RATE_LIMITED|NO_ACCESS)$/;
+  function clean(s, max) {
+    return String(s == null ? '' : s).replace(/[?#][^\s:)]*/g, '').replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]').replace(/\d{6,}/g, '[number]').slice(0, max);
+  }
+  function send(msg, src, line, col) {
+    try {
+      msg = clean(msg, 200); src = clean(src, 120);
+      if (!msg || /^ResizeObserver loop/.test(msg) || msg === 'Script error.') return;
+      var k = [msg, src, line].join('|');
+      if (sent[k] || n >= 10) return;
+      sent[k] = 1; n++;
+      var d = new Date(document.lastModified), ver = isNaN(d) ? '' : d.toISOString().slice(0, 10).replace(/-/g, '');
+      fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({ page: location.pathname, msg: msg, src: src, line: line || 0, col: col || 0, ver: ver }) }).catch(function(){});
+    } catch (x) {}
+  }
+  window.addEventListener('error', function(e){ send(e.message, e.filename, e.lineno, e.colno); });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e.reason;
+    if (r && (EXPECTED.test(r.code || '') || r.message === 'cancelled')) return;
+    send('Unhandled: ' + ((r && (r.message || r.code)) || r), '', 0, 0);
+  });
+})();</script>
 <!-- Hide the app until someone is signed in. The session lives in localStorage, which is
      readable synchronously, so the class lands on <html> before any of the app is drawn.
      If this file is replaced by an upload, carry this block across. -->

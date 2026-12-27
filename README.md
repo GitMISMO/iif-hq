@@ -34,7 +34,7 @@ Admin and Staff change the plan, View is read-only.
 - The save relay (reads and saves), `/assets/session.js`, `/assets/back.js`, `/assets/holiday.js` (shared, owned elsewhere)
   and Google Fonts. These are the only places the page may reach (page safety list, below).
 - iif-hq-data's daily Storage Watch workflow checks file sizes.
-- Errors on people's screens go to the save relay (`health/errors.json` in iif-hq-data, once CN-723 switches it on);
+- Errors on people's screens go to the save relay (`health/errors.json` in iif-hq-data; on since Dec 26, 2026, CN-723);
   iif-hq-data's Health Report workflow sends the last 24 hours' to the Failure Watcher (`data/health-report.json`).
 
 ## The rules and decisions

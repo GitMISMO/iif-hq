@@ -21,8 +21,9 @@ Storage watch (CN-274): the page measures each part of the plan on every read an
 
 Page errors (CN-722): the first script in `index.html` sends errors on people's screens to the save relay
 (`POST /iif-hq/errors`: page, message, source, line, column, version; once per kind per page load, at most 10,
-emails and long numbers blanked, no sign-in). The relay keeps them in iif-hq-data `health/errors.json` when the
-`iif-hq` project has `"pageErrors": true` in projects.json (CN-723). iif-hq-data's **Health Report** workflow
+emails and long numbers blanked, no sign-in). The relay keeps them in iif-hq-data `health/errors.json` (the
+`iif-hq` project has `"pageErrors": true` in projects.json since Dec 26, 2026, CN-723; the file appears with the
+first error). iif-hq-data's **Health Report** workflow
 (`tools/health-report.py`, every 6 hours) writes `data/health-report.json`, amber while any error was seen in
 the last 24 hours; the Failure Watcher reads it.
 
@@ -30,9 +31,8 @@ the last 24 hours; the Failure Watcher reads it.
 Commit to `main` (or merge a pull request). The GitHub Actions workflow **Checks and Publish**
 (`.github/workflows/checks.yml`) runs `npm test` first and publishes `index.html` to resources.mismo.org/iif-hq/
 only when every check passes (CN-237, Dec 6, 2026, like the Assessor Portal). If a check fails, nothing is
-published and the live page stays as it was. This holds once GitHub Pages' source for this repository is set to
-"GitHub Actions" (Settings › Pages › Source, an admin setting; as of Dec 6, 2026 it is still "Deploy from a branch",
-so main also goes live on its own, checked or not, until Jonna switches it). To publish again by hand: `gh workflow run checks.yml -R GitMISMO/iif-hq`.
+published and the live page stays as it was. GitHub Pages' source for this repository is set to "GitHub Actions",
+so nothing goes live without passing the checks. To publish again by hand: `gh workflow run checks.yml -R GitMISMO/iif-hq`.
 
 Roll back: revert the commit on `main` (`git revert <commit>`) and push; the workflow checks and publishes the
 earlier version.

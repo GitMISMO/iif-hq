@@ -1,5 +1,6 @@
 # Changelog
 
+- Dec 27, 2026: Map Check (CN-727): the README and DEVELOPING now say page errors are switched on (CN-723) and that GitHub Pages publishes only through the checks. The page itself is unchanged.
 - Dec 26, 2026: Errors on people's screens now reach the health report (CN-722, iif-errs). The page sends each kind of error to the save relay (no personal data), and iif-hq-data's new Health Report job passes the last 24 hours' to the Failure Watcher. Sending is saved once the relay is switched on for iif-hq (CN-723). Added one check to npm test. Nothing on the page looks or works differently.
 - Dec 12, 2026: Automatic accessibility scan (CN-500, iif-a11y). npm test now scans every menu page with axe-core and fails on any problem, and GitHub already runs npm test on every change (iif-2). The first scan found and we fixed: low-contrast grey and orange text, a clickable bar inside an image label, and phase buttons whose label did not start with their visible text. Slightly darker text colours; nothing works differently.
 - Dec 12, 2026: Added DATA-INVENTORY.md (what personal data IIF Planning HQ keeps, per the 5 year / 2 year rule; 0 people would be cleared; nothing changed or cleared) and expanded the README into a full guide (what it does, where it lives, build/test/publish, connections, rules). The page itself is unchanged.
